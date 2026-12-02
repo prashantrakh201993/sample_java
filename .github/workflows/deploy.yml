@@ -1,0 +1,76 @@
+name: Build and Deploy Calculator
+
+on:
+  push:
+    branches:
+      - 'feature/*'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out code
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Run tests and build WAR
+        run: |
+          chmod +x gradlew
+          ./gradlew clean war test --no-daemon
+
+      - name: Upload WAR artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: calculator-war
+          path: build/libs/calculator.war
+          if-no-files-found: error
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment: production
+    steps:
+      - name: Download WAR artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: calculator-war
+
+      - name: Configure SSH
+        env:
+          SSH_PRIVATE_KEY: ${{ secrets.SSH_PRIVATE_KEY }}
+          SSH_KNOWN_HOSTS: ${{ secrets.SSH_KNOWN_HOSTS }}
+        run: |
+          mkdir -p ~/.ssh
+          chmod 700 ~/.ssh
+          printf '%s\n' "$SSH_PRIVATE_KEY" > ~/.ssh/id_ed25519
+          chmod 600 ~/.ssh/id_ed25519
+          printf '%s\n' "$SSH_KNOWN_HOSTS" > ~/.ssh/known_hosts
+
+      - name: Copy WAR to Tomcat and restart
+        env:
+          SSH_HOST: ${{ secrets.SSH_HOST }}
+          SSH_USER: ${{ secrets.SSH_USER }}
+          WEBAPPS_DIR: /opt/tomcat/webapps
+          RESTART_CMD: sudo systemctl restart tomcat
+        run: |
+          # Upload to a temp name first, then move into webapps so Tomcat never sees a partial file
+          scp -i ~/.ssh/id_ed25519 calculator.war "$SSH_USER@$SSH_HOST:/tmp/calculator.war"
+          ssh -i ~/.ssh/id_ed25519 "$SSH_USER@$SSH_HOST" \
+            "sudo mv /tmp/calculator.war $WEBAPPS_DIR/calculator.war && $RESTART_CMD"
+
+      - name: Verify deployment
+        env:
+          SSH_HOST: ${{ secrets.SSH_HOST }}
+        run: |
+          # Tomcat's default port is 8080; adjust if your server differs
+          sleep 20
+          curl -fsS "http://$SSH_HOST:8080/calculator/api/calc?op=add&a=6&b=3"
