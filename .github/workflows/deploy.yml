@@ -35,10 +35,15 @@ jobs:
           username: ${{ secrets.DOCKER_USERNAME }}
           password: ${{ secrets.DOCKER_PASSWORD }}
 
-      - name: Build Docker image
-        run: docker build -t prashantrakh20/dadya:${{ github.sha }} -t prashantrakh20/dadya:latest .
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
 
-      - name: Push Docker image
-        run: |
-          docker push prashantrakh20/dadya:${{ github.sha }}
-          docker push prashantrakh20/dadya:latest
+      - name: Build and push Docker image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: |
+            prashantrakh20/dadya:${{ github.sha }}
+            prashantrakh20/dadya:latest
